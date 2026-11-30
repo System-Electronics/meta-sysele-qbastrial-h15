@@ -12,7 +12,7 @@ It holds only the difference from the base layer. Collection `sysele-qba-bsp`, p
 | Identity | hostname `qbastrialh15`, banner `QBAstrial H15` |
 | Update | signed SWU, A/B with fallback to the other slot |
 | Configuration | root password, IP address, SSH host keys and customer applications on the data partition, applied at every boot |
-| Boot menu | reduced to eMMC boot, SWUpdate, board init and recovery |
+| Boot menu | reduced to eMMC boot, SWUpdate and board init |
 
 The SPI-NOR is programmed once through the mask ROM on UART1; from the first boot on, U-Boot and Linux use UART0.
 
@@ -64,10 +64,10 @@ unit: the physical access is for the owner of the camera to control.
 
 ### Boot menu
 
-The U-Boot environment that an update writes offers to boot from SD or NFS, to write an unsigned image from TFTP and
-to switch the device tree. `qba-config` sets the menu back, at every boot where it differs, to: Autodetect (eMMC only),
-Boot from eMMC, SWUpdate, SWUpdate AB board init, and Recovery. Recovery fetches `hailo-update-image-<board>.swu` over
-TFTP and runs its `reset-config` mode.
+The menu is compiled into the U-Boot environment: Autodetect (eMMC only), Boot from eMMC, SWUpdate and SWUpdate AB
+board init. SD, NFS, writing an unsigned image from TFTP and the device tree switch are not offered. An update from an
+image that still carries the stock menu brings the stock environment back; `qba-config` then sets the menu again at
+the next boot, and only when it differs.
 
 ## Fallback to the other slot
 
