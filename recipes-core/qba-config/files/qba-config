@@ -5,10 +5,16 @@
 #   qba-config status                            show the state of the unit
 #   qba-config set-password [--stdin]            set the root password
 #   qba-config set-ip ADDRESS[/PREFIX] [GATEWAY] [--now]
+#   qba-config add-user NAME [--wheel] [--stdin]   create a user that survives updates
+#   qba-config del-user NAME
+#   qba-config set-user-password NAME [--stdin]
+#   qba-config list-users
+#   qba-config ssh-root on|off                   allow or refuse root login over SSH
+#   qba-config restrict-su on|off                only members of the group wheel can use su
 #   qba-config first-boot                        console setup of a unit that was never configured
 #
 # What is kept lives on the data partition, which no update rewrites: /data/config (password hash, IP address, SSH
-# host keys) and /data/app (applications, bind mounted on /home/root/apps). The root file system of either slot is
+# host keys, users and access policy) and /data/app (applications, bind mounted on /home/root/apps). The root file system of either slot is
 # brought in line with it at every boot.
 #
 # States, decided at boot:
@@ -31,6 +37,11 @@ MARK_RO=${QBA_MARK_RO:-/sys/block/mmcblk1boot1/force_ro}
 MARK_BLOCK=${QBA_MARK_BLOCK:-1023}
 CID_FILE=${QBA_CID_FILE:-/sys/block/mmcblk1/device/cid}
 SHADOW=${QBA_SHADOW:-/etc/shadow}
+PASSWD=${QBA_PASSWD:-/etc/passwd}
+GROUP=${QBA_GROUP:-/etc/group}
+SSHD_CONFIG=${QBA_SSHD_CONFIG:-/etc/ssh/sshd_config}
+PAM_SU=${QBA_PAM_SU:-/etc/pam.d/su}
+PAM_WHEEL_SO=${QBA_PAM_WHEEL_SO:-pam_wheel.so}
 SSH_DIR=${QBA_SSH_DIR:-/etc/ssh}
 IFACES=${QBA_IFACES:-/etc/network/interfaces}
 APPS=${QBA_APPS:-/home/root/apps}
@@ -107,11 +118,14 @@ marker_set() {
 
 root_hash() { awk -F: '$1=="root" {print $2}' "$SHADOW"; }
 
-set_root_hash() {
+# Set the hash $2 of the account $1.
+set_hash() {
     t=$(mktemp "$SHADOW.XXXXXX") || return 1
-    awk -F: -v h="$1" 'BEGIN {OFS=":"} $1=="root" {$2=h} {print}' "$SHADOW" > "$t" || { rm -f "$t"; return 1; }
+    awk -F: -v u="$1" -v h="$2" 'BEGIN {OFS=":"} $1==u {$2=h} {print}' "$SHADOW" > "$t" || { rm -f "$t"; return 1; }
     chmod 0400 "$t" && mv -f "$t" "$SHADOW"
 }
+
+set_root_hash() { set_hash root "$1"; }
 
 lock_root() {
     [ "$(root_hash)" = "!" ] && return 0
@@ -252,6 +266,252 @@ apps_bind() {
     mountpoint -q "$APPS" 2>/dev/null || mount --bind "$DATA/app" "$APPS"
 }
 
+# ---- users and access policy ----------------------------------------------------------------------------------
+
+# $CFG/users: one line per user, NAME:HASH:WHEEL:UID (WHEEL is 1 or 0). $CFG/access: PERMIT_ROOT_SSH=yes|no and
+# RESTRICT_SU=on|off. Both are read at boot and rebuilt in the root file system of whichever slot started. The UID
+# is stored so that files of a user keep their owner on every slot. The accounts made here carry USER_TAG.
+USERS=users
+ACCESS=access
+MIN_PW=8
+USER_TAG=qba-config
+
+access_get() { sed -n "s/^$1=//p" "$CFG/$ACCESS" 2>/dev/null | head -n 1; }
+permit_root() { v=$(access_get PERMIT_ROOT_SSH); [ "$v" = no ] && echo no || echo yes; }
+restrict_su() { v=$(access_get RESTRICT_SU); [ "$v" = on ] && echo on || echo off; }
+
+access_put() {
+    printf 'PERMIT_ROOT_SSH=%s\nRESTRICT_SU=%s\n' "$1" "$2" | atomic_write "$CFG/$ACCESS" 0600
+}
+
+user_count() { [ -f "$1" ] || { echo 0; return; }; awk -F: '/^[a-z_]/ {n++} END {print n + 0}' "$1"; }
+wheel_count() { [ -f "$1" ] || { echo 0; return; }; awk -F: '/^[a-z_]/ && $3 == 1 {n++} END {print n + 0}' "$1"; }
+
+# Refuse a policy that would leave nobody able to become root over SSH. $1 users file, $2 permit_root, $3 restrict_su.
+policy_ok() {
+    [ "$2" = no ] || return 0
+    if [ "$3" = on ]; then
+        [ "$(wheel_count "$1")" -ge 1 ] && return 0
+        err "refused: root login over SSH would be off and no user of the group wheel exists to use su"
+    else
+        [ "$(user_count "$1")" -ge 1 ] && return 0
+        err "refused: root login over SSH would be off and no other user exists"
+    fi
+    return 1
+}
+
+valid_name() {
+    printf '%s' "$1" | grep -Eq '^[a-z_][a-z0-9_-]{0,30}$' || return 1
+    [ "$1" != root ]
+}
+
+# The first UID above those stored in the users file and those of the accounts that exist.
+next_uid() {
+    { awk -F: '{print $4}' "$CFG/$USERS" 2>/dev/null; awk -F: '{print $3}' "$PASSWD"; } |
+        awk '$1 >= 1000 && $1 < 60000 && $1 >= n {n = $1 + 1} END {print n ? n : 1000}'
+}
+
+uid_of() { awk -F: -v u="$1" '$1==u {print $3}' "$PASSWD"; }
+
+# Accounts made by qba-config, as listed in the passwd file.
+managed_accounts() { awk -F: -v t="$USER_TAG" '$5 == t {print $1}' "$PASSWD"; }
+
+remove_account() { userdel -r "$1" > /dev/null 2>&1 || userdel "$1" > /dev/null 2>&1; }
+
+create_account() {
+    groupadd -g "$2" "$1" > /dev/null 2>&1 || return 1
+    useradd -m -s /bin/sh -c "$USER_TAG" -u "$2" -g "$1" "$1" > /dev/null 2>&1 || { groupdel "$1" > /dev/null 2>&1; return 1; }
+}
+
+name_taken() { grep -q "^$1:" "$PASSWD" || grep -q "^$1:" "$GROUP"; }
+
+in_users() { grep -q "^$1:" "$CFG/$USERS" 2>/dev/null; }
+
+# sshd_config: set the value $1 of PermitRootLogin.
+sshd_apply() {
+    [ -f "$SSHD_CONFIG" ] || return 0
+    if grep -Eq "^PermitRootLogin[[:space:]]+$1\$" "$SSHD_CONFIG"; then return 0; fi
+    t=$(mktemp "$SSHD_CONFIG.XXXXXX") || return 1
+    if grep -Eq '^#?[[:space:]]*PermitRootLogin' "$SSHD_CONFIG"; then
+        sed -E "s/^#?[[:space:]]*PermitRootLogin.*/PermitRootLogin $1/" "$SSHD_CONFIG" > "$t"
+    else
+        { cat "$SSHD_CONFIG"; echo "PermitRootLogin $1"; } > "$t"
+    fi
+    chmod 0644 "$t" && mv -f "$t" "$SSHD_CONFIG" && log "ssh: PermitRootLogin $1"
+}
+
+# su: a line that asks for the group wheel, put right after pam_rootok (root itself is not asked).
+su_apply() {
+    [ -f "$PAM_SU" ] || return 0
+    have=0; grep -q '# qba-restrict-su$' "$PAM_SU" && have=1
+    if [ "$1" = on ]; then
+        [ "$have" = 1 ] && return 0
+        if [ -z "$TEST" ] && ! find /lib /usr/lib /lib64 -name "$PAM_WHEEL_SO" 2> /dev/null | grep -q .; then
+            err "su: $PAM_WHEEL_SO is not installed, su is not restricted"
+            return 1
+        fi
+        t=$(mktemp "$PAM_SU.XXXXXX") || return 1
+        awk '{print} /^auth[ \t]+sufficient[ \t]+pam_rootok\.so/ && !d {print "auth       required   pam_wheel.so use_uid group=wheel # qba-restrict-su"; d=1}' "$PAM_SU" > "$t"
+        grep -q '# qba-restrict-su$' "$t" || { rm -f "$t"; err "su: pam_rootok line not found"; return 1; }
+        chmod 0644 "$t" && mv -f "$t" "$PAM_SU" && log "su: limited to the group wheel"
+    else
+        [ "$have" = 0 ] && return 0
+        t=$(mktemp "$PAM_SU.XXXXXX") || return 1
+        grep -v '# qba-restrict-su$' "$PAM_SU" > "$t"
+        chmod 0644 "$t" && mv -f "$t" "$PAM_SU" && log "su: not limited"
+    fi
+}
+
+# Make the users of $CFG/users exist, with their stored hash and group, and apply the policy.
+access_apply() {
+    # A slot that was not running when a user was removed still has the account.
+    for u in $(managed_accounts); do
+        in_users "$u" || { remove_account "$u"; log "user $u removed"; }
+    done
+    if [ -s "$CFG/$USERS" ]; then
+        while IFS=: read -r u h w i; do
+            valid_name "$u" && case "$h" in '$'*) ;; *) false ;; esac || { err "users: bad line ignored"; continue; }
+            case "$i" in ''|*[!0-9]*) err "users: bad line ignored"; continue ;; esac
+            have=$(uid_of "$u")
+            [ -n "$have" ] && [ "$have" != "$i" ] && remove_account "$u"
+            if ! grep -q "^$u:" "$PASSWD"; then
+                if grep -q "^$u:" "$GROUP"; then err "users: $u clashes with a group, skipped"; continue; fi
+                create_account "$u" "$i" || { err "users: cannot create $u"; continue; }
+                log "user $u created"
+            fi
+            set_hash "$u" "$h" || err "users: cannot set the password of $u"
+            if [ "$w" = 1 ]; then
+                id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx wheel || usermod -a -G wheel "$u" > /dev/null 2>&1
+            else
+                id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx wheel && gpasswd -d "$u" wheel > /dev/null 2>&1
+            fi
+        done < "$CFG/$USERS"
+    fi
+    pr=$(permit_root); rs=$(restrict_su)
+    # A policy that cannot be met (users file lost or damaged) must not lock the network out: the safe values apply.
+    if ! policy_ok "$CFG/$USERS" "$pr" "$rs" 2> /dev/null; then
+        err "access policy cannot be met, root login over SSH and su stay as the image has them"
+        pr=yes; rs=off
+    fi
+    sshd_apply "$pr"
+    su_apply "$rs"
+}
+
+access_reload() { [ -n "$TEST" ] || /etc/init.d/sshd restart > /dev/null 2>&1; }
+
+# Store the user list from stdin.
+users_write() { atomic_write "$CFG/$USERS" 0600; }
+
+read_user_password() {
+    if [ "$1" = "--stdin" ]; then
+        read -r PW || return 1
+        [ "${#PW}" -ge "$MIN_PW" ] || { err "the password is too short (at least $MIN_PW characters)"; return 1; }
+    else
+        prompt_password "New password for $2" || return 1
+    fi
+    hash=$(make_hash "$PW") && case "$hash" in '$'*) ;; *) false ;; esac || { err "cannot hash the password"; return 1; }
+}
+
+require_configured() {
+    require_writable || return 1
+    [ "$STATE" = configured ] || { err "set the root password first"; return 1; }
+}
+
+cmd_add_user() {
+    name=; wheel=0; mode=
+    for x in "$@"; do
+        case "$x" in
+            --wheel) wheel=1 ;;
+            --stdin) mode=--stdin ;;
+            -*) err "unknown option $x"; return 1 ;;
+            *) name=$x ;;
+        esac
+    done
+    [ -n "$name" ] || { err "usage: qba-config add-user NAME [--wheel] [--stdin]"; return 1; }
+    valid_name "$name" || { err "invalid name: lower case letters, digits, - and _, starting with a letter"; return 1; }
+    require_configured || return 1
+    in_users "$name" && { err "the user $name exists: use set-user-password"; return 1; }
+    name_taken "$name" && { err "the name $name is already used by the system"; return 1; }
+    read_user_password "$mode" "$name" || return 1
+    { cat "$CFG/$USERS" 2>/dev/null; printf '%s:%s:%s:%s\n' "$name" "$hash" "$wheel" "$(next_uid)"; } | users_write || return 1
+    access_apply
+    log "user $name added$([ "$wheel" = 1 ] && echo ', member of the group wheel')"
+}
+
+cmd_del_user() {
+    name=$1
+    [ -n "$name" ] || { err "usage: qba-config del-user NAME"; return 1; }
+    require_configured || return 1
+    in_users "$name" || { err "$name is not a user managed by qba-config"; return 1; }
+    new=$(mktemp) || return 1
+    grep -v "^$name:" "$CFG/$USERS" > "$new"
+    policy_ok "$new" "$(permit_root)" "$(restrict_su)" || { rm -f "$new"; err "turn root login over SSH back on first: qba-config ssh-root on"; return 1; }
+    if [ "$(restrict_su)" = on ] && [ "$(wheel_count "$new")" -lt 1 ]; then
+        rm -f "$new"
+        err "refused: su is limited to wheel and $name is the last user of that group"
+        err "turn the restriction off first: qba-config restrict-su off"
+        return 1
+    fi
+    users_write < "$new"; rm -f "$new"
+    set_hash "$name" '!'
+    if remove_account "$name"; then
+        log "user $name removed"
+    else
+        log "user $name is logged in: the account is locked now and removed at the next boot"
+    fi
+}
+
+cmd_set_user_password() {
+    name=; mode=
+    for x in "$@"; do case "$x" in --stdin) mode=--stdin ;; *) name=$x ;; esac; done
+    [ -n "$name" ] || { err "usage: qba-config set-user-password NAME [--stdin]"; return 1; }
+    require_configured || return 1
+    in_users "$name" || { err "$name is not a user managed by qba-config"; return 1; }
+    read_user_password "$mode" "$name" || return 1
+    awk -F: -v u="$name" -v h="$hash" 'BEGIN {OFS=":"} $1==u {$2=h} {print}' "$CFG/$USERS" | users_write || return 1
+    set_hash "$name" "$hash"
+    log "password of $name set"
+}
+
+cmd_list_users() {
+    require_writable || return 1
+    echo "user            group wheel"
+    [ -s "$CFG/$USERS" ] && awk -F: '{printf "%-15s %s\n", $1, ($3==1 ? "yes" : "no")}' "$CFG/$USERS"
+    echo "root login over SSH: $(permit_root)"
+    echo "su limited to wheel: $(restrict_su)"
+}
+
+cmd_ssh_root() {
+    case "$1" in on) v=yes ;; off) v=no ;; *) err "usage: qba-config ssh-root on|off"; return 1 ;; esac
+    require_configured || return 1
+    policy_ok "$CFG/$USERS" "$v" "$(restrict_su)" || { err "create a user first: qba-config add-user NAME (with --wheel if su is limited to wheel)"; return 1; }
+    access_put "$v" "$(restrict_su)" || return 1
+    sshd_apply "$v"
+    access_reload
+    log "root login over SSH: $1. Open a second session to check before you close this one"
+}
+
+cmd_restrict_su() {
+    case "$1" in on|off) ;; *) err "usage: qba-config restrict-su on|off"; return 1 ;; esac
+    require_configured || return 1
+    policy_ok "$CFG/$USERS" "$(permit_root)" "$1" || { err "add a user to the group wheel first: qba-config add-user NAME --wheel"; return 1; }
+    if [ "$1" = on ]; then
+        [ "$(wheel_count "$CFG/$USERS")" -ge 1 ] || { err "refused: no user of the group wheel exists, nobody could use su"; return 1; }
+    fi
+    su_apply "$1" || return 1
+    access_put "$(permit_root)" "$1" || return 1
+    log "su limited to wheel: $1"
+}
+
+# The users of a unit that is not configured (new after a reset, or locked) must not keep a password of the past:
+# in the state new they are removed, in the state locked (data not readable now) they are only blocked.
+users_unavailable() {
+    [ "$STATE" = bringup ] && return 0
+    awk -F: '$3 >= 1000 && $3 < 60000 {print $1}' "$PASSWD" | while read -r u; do
+        if [ "$STATE" = new ]; then remove_account "$u"; else set_hash "$u" '!'; fi
+    done
+}
+
 # ---- U-Boot boot menu -----------------------------------------------------------------------------------------
 
 # An update rewrites the U-Boot environment with the stock one, whose menu offers to boot from SD or NFS, to write an
@@ -305,15 +565,25 @@ cmd_boot() {
             h=$(cat "$CFG/root-hash")
             [ "$(root_hash)" = "$h" ] || set_root_hash "$h"
             marker_present || { marker_set && log "marker restored"; }
+            [ "$DATA_OK" = 1 ] && access_apply
             ;;
         *)
             lock_root
+            users_unavailable
+            # No stored policy: the settings of the image, whatever a past configuration left in this slot.
+            sshd_apply yes
+            su_apply off
             ;;
     esac
     menu_lock
 }
 
 cmd_status() {
+    if [ "$(id -u)" != 0 ]; then
+        echo "emmc cid:     $(cid)"
+        echo "The rest of the status is shown to root only: run qba-config status as root (su - or sudo)."
+        return 0
+    fi
     compute_state
     echo "state:        $STATE"
     echo "data:         $([ "$DATA_OK" = 1 ] && echo mounted || echo unavailable)"
@@ -323,6 +593,11 @@ cmd_status() {
     echo "stored hash:  $([ -s "$CFG/root-hash" ] && echo yes || echo no)"
     echo "address:      $(iface_get address)/$(iface_get netmask) gateway $(iface_get gateway)"
     echo "applications: $(mountpoint -q "$APPS" 2>/dev/null && echo "on $DATA/app" || echo "in the root file system")"
+    if [ "$DATA_OK" = 1 ]; then
+        echo "users:        $(user_count "$CFG/$USERS") ($(wheel_count "$CFG/$USERS") in the group wheel)"
+        echo "ssh root:     $(permit_root)"
+        echo "su wheel only: $(restrict_su)"
+    fi
 }
 
 # Store and apply the password hash $1.
@@ -332,13 +607,17 @@ commit_password() {
     set_root_hash "$1" || { err "cannot set the password"; return 1; }
     marker_set || err "the marker could not be written: it is written again at the next boot"
     STATE=configured
+    # A unit that was reset keeps the SSH and su settings of the slot until now: bring them in line with the stored
+    # policy (none after a reset, so the image defaults).
+    access_apply && access_reload
     echo configured > "$STATE_FILE" 2>/dev/null
 }
 
 PW=
 prompt_password() {
+    label=${1:-New root password}
     while :; do
-        printf 'New root password (at least 8 characters): '
+        printf '%s (at least 8 characters): ' "$label"
         read -r -s p1 || return 1
         echo
         printf 'Repeat the password: '
@@ -425,14 +704,26 @@ cmd_first_boot() {
     echo
 }
 
+# Every command but boot and status needs root.
 case "${1:-status}" in
-    boot)         cmd_boot ;;
-    status)       cmd_status ;;
-    set-password) shift; cmd_set_password "$@" ;;
-    set-ip)       shift; cmd_set_ip "$@" ;;
-    first-boot)   cmd_first_boot ;;
+    boot|status) ;;
+    *) [ "$(id -u)" = 0 ] || { err "run it as root (su - or sudo)"; exit 1; } ;;
+esac
+
+case "${1:-status}" in
+    boot)              cmd_boot ;;
+    status)            cmd_status ;;
+    set-password)      shift; cmd_set_password "$@" ;;
+    set-ip)            shift; cmd_set_ip "$@" ;;
+    add-user)          shift; cmd_add_user "$@" ;;
+    del-user)          shift; cmd_del_user "$@" ;;
+    set-user-password) shift; cmd_set_user_password "$@" ;;
+    list-users)        cmd_list_users ;;
+    ssh-root)          shift; cmd_ssh_root "$@" ;;
+    restrict-su)       shift; cmd_restrict_su "$@" ;;
+    first-boot)        cmd_first_boot ;;
     *)
-        err "usage: qba-config {boot|status|set-password [--stdin]|set-ip ADDRESS[/PREFIX] [GATEWAY] [--now]|first-boot}"
+        err "usage: qba-config {status|set-password|set-ip|add-user|del-user|set-user-password|list-users|ssh-root|restrict-su}"
         exit 1
         ;;
 esac
