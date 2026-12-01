@@ -520,9 +520,10 @@ jobs:
           - Kernel: ${{ env.KERNEL_VER }}
 
           Extract `${{ env.ARCHIVE_NAME }}.tar.gz`. `program_spi_flash.sh` programs the SPI-NOR once, through the
-          mask ROM on UART1; `core-image-hailo-dev-astrial-h15-${{ github.ref_name }}.wic` goes to the eMMC over
-          TFTP from the U-Boot menu (the image and the SWU carry the version in their own name; everything
-          `program_spi_flash.sh` touches keeps its plain name, since that script hardcodes it).
+          mask ROM on UART1; `core-image-hailo-dev-astrial-h15-${{ github.ref_name }}.wic` goes to the eMMC from the
+          U-Boot prompt with `run update_wic_mmc1`, which loads `core-image-hailo-dev-astrial-h15.wic` over TFTP.
+          The image and the SWU carry the version in their own name: serve them over TFTP under the name without it.
+          Everything `program_spi_flash.sh` touches keeps its plain name, since that script hardcodes it.
 
           The SWU is signed (RSA-PSS). The images accept only the key with public fingerprint
           `${{ env.SWU_PUBKEY_FINGERPRINT }}` (sha256 of the DER, first 16 hex digits).
