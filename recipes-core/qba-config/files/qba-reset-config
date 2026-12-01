@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bring a unit back to "never configured": the stored root password is removed and the configured marker is cleared.
+# Bring a unit back to "never configured": the stored root password, the additional users and the access policy are removed and the configured marker is cleared.
 # The IP address, the SSH host keys and the customer applications are not touched. The next boot waits for a new
 # password on the serial console.
 #
@@ -31,7 +31,9 @@ if [ -z "$mnt" ]; then
     here=1
 fi
 
-rm -f "$mnt/config/root-hash" "$mnt/config/root-hash".tmp.*
+# The users and the access policy go with the password: a unit back to "never configured" has none.
+rm -f "$mnt/config/root-hash" "$mnt/config/root-hash".tmp.* "$mnt/config/users" "$mnt/config/users".tmp.* \
+    "$mnt/config/access" "$mnt/config/access".tmp.*
 rc=$?
 sync
 [ "$here" = 1 ] && umount "$mnt"

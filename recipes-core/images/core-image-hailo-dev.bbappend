@@ -9,8 +9,8 @@ IMAGE_INSTALL:remove = "sysele-dsi-detection sysele-dsi-touch-test"
 
 # swupdate verifies the SWU with this key; qba-slot-sync keeps the SCU bootloader configuration in step with
 # the slot that booted; watchdog feeds /dev/watchdog; qba-config keeps the password, the address and the customer
-# applications on the data partition.
-IMAGE_INSTALL:append = " swupdate-public-key qba-slot-sync watchdog qba-config"
+# applications on the data partition; sudo lets the members of the group wheel work as root.
+IMAGE_INSTALL:append = " swupdate-public-key qba-slot-sync watchdog qba-config sudo"
 
 # Tools for whoever develops on the camera.
 QBA_DEV_TOOLS = "gdb valgrind strace perf vim-tiny htop tmux tcpdump lsof rsync ethtool tree coreutils"

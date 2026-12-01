@@ -11,7 +11,7 @@ It holds only the difference from the base layer. Collection `sysele-qba-bsp`, p
 | Display | none: DSI, DPI and panel nodes disabled, Waveshare trees and DSI tools removed |
 | Identity | hostname `qbastrialh15`, banner `QBAstrial H15` |
 | Update | signed SWU, A/B with fallback to the other slot |
-| Configuration | root password, IP address, SSH host keys and customer applications on the data partition, applied at every boot |
+| Configuration | root password, IP address, SSH host keys, additional users, SSH and su policy and customer applications on the data partition, applied at every boot |
 | Boot menu | reduced to eMMC boot, SWUpdate and board init |
 
 The SPI-NOR is programmed once through the mask ROM on UART1; from the first boot on, U-Boot and Linux use UART0.
@@ -40,6 +40,9 @@ applied by `qba-config` at every boot, whatever slot booted.
 |---|---|---|
 | root password | `/data/config/root-hash` | `qba-config set-password` |
 | IP address | `/data/config/network` | `qba-config set-ip ADDRESS/PREFIX [GATEWAY] [--now]` |
+| additional users | `/data/config/users` (name, password hash, group wheel) | `qba-config add-user NAME [--wheel]`, `del-user`, `set-user-password`, `list-users` |
+| root login over SSH | `/data/config/access` | `qba-config ssh-root on\|off` |
+| `su` limited to the group wheel | `/data/config/access` | `qba-config restrict-su on\|off` |
 | SSH host keys | `/data/config/ssh`, one set per unit, made on the first boot | not meant to change |
 | applications | `/data/app`, bind mounted on `/home/root/apps` | install under `/home/root/apps` |
 
@@ -58,6 +61,14 @@ A marker tells `new` from `locked`. It is one 4 KiB block at the end of `/dev/mm
 the hash of the eMMC CID. It is written with the first password and cleared by `qba-reset-config`, the only way back to
 `new`, which also removes the stored password and keeps the address, the host keys and the applications. The updates do
 not write to the eMMC boot partitions.
+
+The users and the access policy are created again from `/data/config` at every boot, before `sshd` starts. The
+commands refuse a policy that would leave nobody able to become root over SSH (root login off without another user) or
+`su` limited to wheel without a wheel user; at boot an unmeetable policy is ignored and the image defaults apply. Each
+user keeps the same UID on every slot, and an account removed with `del-user` is removed from the other slot when that
+slot boots. A user who is logged in while being removed is locked at once and removed at the next boot. Members of the
+group wheel can use `sudo`. `qba-reset-config` also removes the users and the policy. Run by a user other than
+root, `qba-config status` shows only the eMMC CID and the other commands refuse to run.
 
 The password protects the network side. Whoever reaches the serial console and the boot menu can still act on the
 unit: the physical access is for the owner of the camera to control.
