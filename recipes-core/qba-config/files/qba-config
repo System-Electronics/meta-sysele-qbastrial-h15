@@ -514,9 +514,9 @@ users_unavailable() {
 
 # ---- U-Boot boot menu -----------------------------------------------------------------------------------------
 
-# An update rewrites the U-Boot environment with the stock one, whose menu offers to boot from SD or NFS, to write an
-# unsigned image from TFTP and to switch the device tree. The menu is set back to what a unit in the field needs. It
-# is written only when it differs, so a boot does not touch the SPI-NOR in the normal case.
+# The U-Boot menu is compiled with the entries a unit in the field needs. An update from an image that still has the
+# stock menu (SD, NFS, unsigned image from TFTP, device tree switch) brings the stock environment back: the menu is set
+# again here. It is written only when it differs, so a boot does not touch the SPI-NOR in the normal case.
 menu_lock() {
     env_now=$($FW_PRINTENV 2> /dev/null)
     [ -n "$env_now" ] || return 0
@@ -527,9 +527,6 @@ menu_lock() {
         has boot_mmc1 && echo 'Boot from eMMC=run boot_mmc1'
         has boot_swupdate_mmc && echo 'SWUpdate=run boot_swupdate_mmc'
         has boot_swupdate_sdio1_ab && echo 'SWUpdate AB board init=run boot_swupdate_sdio1_ab'
-        if has swupdate_load_tftp && has boot_swupdate && has setup_swupdate_sdio1_filesystem_device; then
-            echo 'Recovery, reset the configuration=run setup_swupdate_sdio1_filesystem_device && setenv swupdate_update_modes reset-config && run swupdate_load_tftp && run boot_swupdate'
-        fi
     } > "$wantf"
     script=$(mktemp) || { rm -f "$wantf"; return 0; }
     : > "$script"

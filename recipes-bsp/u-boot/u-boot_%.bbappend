@@ -48,4 +48,37 @@ DTS
         grep -q 'watchdog.open_timeout' ${S}/include/configs/hailo1x_common.h || \
             bbfatal "u-boot: bootargs_mmc not found, watchdog.open_timeout not applied"
     fi
+
+    # Boot menu of a unit in the field: eMMC and SWUpdate only, no SD, NFS, unsigned image from TFTP or device tree
+    # switch. The values are the ones qba-config sets, so that it finds nothing to change after an update.
+    if ! grep -q 'QBAstrial: reduced boot menu' ${S}/include/configs/astrial-h15.h; then
+        cat > ${WORKDIR}/qba-bootmenu.h <<'MENU'
+/* QBAstrial: reduced boot menu */
+#undef BOOTMENU
+#define BOOTMENU \
+    "bootmenu_0=Autodetect=" \
+        "if test ${boot_image_mode} = 1; then run boot_swupdate_mmc; exit 1; fi; " \
+        "if test \"${auto_uboot_update_enable}\" = \"yes\"; then run auto_uboot_update; exit 1; fi; " \
+        "echo Trying Boot from eMMC; run boot_mmc1; " \
+        "echo ERROR: Boot from eMMC failed\0" \
+    "bootmenu_1=Boot from eMMC=run boot_mmc1\0" \
+    "bootmenu_2=SWUpdate=run boot_swupdate_mmc\0" \
+    "bootmenu_3=SWUpdate AB board init=run boot_swupdate_sdio1_ab\0" \
+    "default_spl_boot_source=nor\0" \
+    "spl_boot_source=nor\0" \
+    "core_image_name=core-image-hailo-dev\0" \
+    "board=astrial-h15\0"
+
+#ifdef CONFIG_HAILO15_SWUPDATE
+#undef SWUPDATE_BOOTMENU_OPTION
+#define SWUPDATE_BOOTMENU_OPTION "swupdate_update_modes=copy-a\0"
+#endif
+
+MENU
+        QBA_MENU="$(cat ${WORKDIR}/qba-bootmenu.h)" awk '/#include "hailo15_common.h"/ && !d {print ENVIRON["QBA_MENU"]; d=1} {print}' \
+            ${S}/include/configs/astrial-h15.h > ${S}/include/configs/astrial-h15.h.new
+        mv ${S}/include/configs/astrial-h15.h.new ${S}/include/configs/astrial-h15.h
+        grep -q 'QBAstrial: reduced boot menu' ${S}/include/configs/astrial-h15.h || \
+            bbfatal "u-boot: hailo15_common.h include not found, boot menu not reduced"
+    fi
 }
