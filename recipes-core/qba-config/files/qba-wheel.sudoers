@@ -1,0 +1,2 @@
+# Members of the group wheel can run commands as root after asking their own password.
+%wheel ALL=(ALL:ALL) ALL
