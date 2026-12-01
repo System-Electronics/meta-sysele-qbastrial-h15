@@ -10,6 +10,7 @@ It holds only the difference from the base layer. Collection `sysele-qba-bsp`, p
 | Console | U-Boot (SPL included), kernel and getty on UART0 (`ttyS0`) |
 | Display | none: DSI, DPI and panel nodes disabled, Waveshare trees and DSI tools removed |
 | Identity | hostname `qbastrialh15`, banner `QBAstrial H15` |
+| Version | `QBASTRIAL_VERSION` in `/etc/os-release` and in the banner: the release tag, `unreleased` for other builds |
 | Update | signed SWU, A/B with fallback to the other slot |
 | Configuration | root password, IP address, SSH host keys, additional users, SSH and su policy and customer applications on the data partition, applied at every boot |
 | Boot menu | reduced to eMMC boot, SWUpdate and board init |
