@@ -156,6 +156,13 @@ jobs:
           git clone --branch "$HAILO_SOC_TAG" --single-branch \
             https://github.com/hailo-ai/meta-hailo-soc.git
           cd meta-hailo-soc
+
+          # "$HAILO_SOC_TAG" names a branch, not a tag: meta-hailo-soc has no
+          # tag by that name, so `git describe` would report an unrelated,
+          # misleading tag instead. The commit actually checked out is the
+          # only thing worth measuring here.
+          echo "HAILO_SOC_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
           git submodule update --init --recursive
           cp -r ../meta-sysele-bsp ./meta-sysele-bsp
           cp -r ../meta-sysele-qbastrial-h15 ./meta-sysele-qbastrial-h15
@@ -250,7 +257,7 @@ jobs:
             exit 1
           fi
 
-      - name: Read the kernel version actually built
+      - name: Read the kernel and HailoRT versions actually built
         # Measured, not hand-typed, for the release notes: read directly from
         # the build's own deploy dir, while it still has the full content.
         # Artifact upload further down only carries an explicit file list,
@@ -259,7 +266,9 @@ jobs:
         run: |
           MANIFEST=$(ls meta-hailo-soc/build/tmp/deploy/images/astrial-h15/core-image-hailo-dev-astrial-h15-*.rootfs.manifest | head -1)
           KERNEL_VER=$(awk '$1 ~ /^kernel-[0-9]/ { sub(/-r[0-9]+$/, "", $3); print $3; exit }' "$MANIFEST")
+          HAILORT_VER=$(awk '$1 == "hailortcli" { sub(/-r[0-9]+$/, "", $3); print $3; exit }' "$MANIFEST")
           echo "KERNEL_VER=$KERNEL_VER" >> "$GITHUB_ENV"
+          echo "HAILORT_VER=$HAILORT_VER" >> "$GITHUB_ENV"
 
       - name: Collect Failed Task Logs
         if: failure()
@@ -516,8 +525,9 @@ jobs:
           - Commit: ${{ github.sha }}
           - Yocto: ${{ env.YOCTO_CODENAME }} (poky `${{ env.POKY_REF }}`)
           - meta-hailo: `${{ env.META_HAILO_REF }}`
-          - Hailo Vision Processor package: ${{ env.HAILO_SOC_TAG }}
+          - Hailo Vision Processor package: ${{ env.HAILO_SOC_TAG }} (commit `${{ env.HAILO_SOC_COMMIT }}`)
           - Kernel: ${{ env.KERNEL_VER }}
+          - HailoRT: ${{ env.HAILORT_VER }}
 
           Extract `${{ env.ARCHIVE_NAME }}.tar.gz`. `program_spi_flash.sh` programs the SPI-NOR once, through the
           mask ROM on UART1; `core-image-hailo-dev-astrial-h15-${{ github.ref_name }}.wic` goes to the eMMC from the
