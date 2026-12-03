@@ -12,7 +12,7 @@ It holds only the difference from the base layer. Collection `sysele-qba-bsp`, p
 | Identity | hostname `qbastrialh15`, banner `QBAstrial H15` |
 | Version | `QBASTRIAL_VERSION` in `/etc/os-release` and in the banner: the release tag, `unreleased` for other builds |
 | Update | signed SWU, A/B with fallback to the other slot |
-| Configuration | root password, IP address, SSH host keys, additional users, SSH and su policy and customer applications on the data partition, applied at every boot |
+| Configuration | root password, IP address, Ethernet MAC, SSH host keys, additional users, SSH and su policy and customer applications on the data partition, applied at every boot |
 | Boot menu | reduced to eMMC boot, SWUpdate and board init |
 
 The SPI-NOR is programmed once through the mask ROM on UART1; from the first boot on, U-Boot and Linux use UART0.
@@ -41,11 +41,16 @@ applied by `qba-config` at every boot, whatever slot booted.
 |---|---|---|
 | root password | `/data/config/root-hash` | `qba-config set-password` |
 | IP address | `/data/config/network` | `qba-config set-ip ADDRESS/PREFIX [GATEWAY] [--now]` |
+| Ethernet MAC | `/data/config/mac` | `qba-config set-mac auto\|random\|MAC [--now]` |
 | additional users | `/data/config/users` (name, password hash, group wheel) | `qba-config add-user NAME [--wheel]`, `del-user`, `set-user-password`, `list-users` |
 | root login over SSH | `/data/config/access` | `qba-config ssh-root on\|off` |
 | `su` limited to the group wheel | `/data/config/access` | `qba-config restrict-su on\|off` |
 | SSH host keys | `/data/config/ssh`, one set per unit, made on the first boot | not meant to change |
 | applications | `/data/app`, bind mounted on `/home/root/apps` | install under `/home/root/apps` |
+
+The MAC is `auto` by default: `02:` followed by the first 5 bytes of the sha256 of the eMMC CID, so it is fixed for a
+unit and locally administered. `random` gives the driver's address, new at every boot, and a given `MAC` must be unicast.
+It is set when the network comes up: U-Boot and the first seconds of Linux still use a random one.
 
 `/home/root/apps` is filled once from the image the first time `/data/app` is used. Later images do not update it.
 
