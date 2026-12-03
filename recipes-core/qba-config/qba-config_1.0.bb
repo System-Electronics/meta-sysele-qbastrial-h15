@@ -1,5 +1,5 @@
 SUMMARY = "Persistent configuration of the QBAstrial H15 camera"
-DESCRIPTION = "Keeps the root password, the IP address, the SSH host keys, the additional users, the SSH and su access policy and the customer applications on the data partition, and applies them at every boot, whatever slot booted."
+DESCRIPTION = "Keeps the root password, the IP address, the Ethernet MAC, the SSH host keys, the additional users, the SSH and su access policy and the customer applications on the data partition, and applies them at every boot, whatever slot booted."
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
