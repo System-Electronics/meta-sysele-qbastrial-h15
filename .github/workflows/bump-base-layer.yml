@@ -1,7 +1,7 @@
 name: Auto-bump base layer (meta-sysele-astrial-h15)
 
 # Monthly schedule: checks for a newer tag of meta-sysele-astrial-h15 than the
-# current BASE_LAYER_REF pin in build.yml. If found, opens a bump PR and
+# current BASE_LAYER_REF pin in .github/base-layer-ref.env. If found, opens a bump PR and
 # validates it with an end-to-end build (no-cache, no-release) in the same
 # run. No auto-merge, no push to main: merge is manual, only after a green
 # validation. Same pattern as meta-sysele-astrial-h15's own bump-poky.yml,
@@ -36,9 +36,9 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          FILE=.github/workflows/build.yml
+          FILE=.github/base-layer-ref.env
 
-          CURRENT=$(grep -oP '^  BASE_LAYER_REF: \K[0-9a-f]{40}' "$FILE")
+          CURRENT=$(grep -oP '^BASE_LAYER_REF=\K[0-9a-f]{40}' "$FILE")
           LATEST_TAG=$(gh api repos/System-Electronics/meta-sysele-astrial-h15/tags --jq '.[0].name // empty')
           LATEST=$(gh api repos/System-Electronics/meta-sysele-astrial-h15/tags --jq '.[0].commit.sha // empty')
 
@@ -64,8 +64,8 @@ jobs:
           fi
 
           # Only the pin and its comment change, never anything else in the file.
-          sed -i "s/^  BASE_LAYER_REF: [0-9a-f]\{40\}/  BASE_LAYER_REF: ${LATEST}/" "$FILE"
-          sed -i "s/^  # meta-sysele-astrial-h15, tag v[0-9][0-9.]*\./  # meta-sysele-astrial-h15, tag ${LATEST_TAG}./" "$FILE"
+          sed -i "s/^BASE_LAYER_REF=[0-9a-f]\{40\}/BASE_LAYER_REF=${LATEST}/" "$FILE"
+          sed -i "s/^# meta-sysele-astrial-h15, tag v[0-9][0-9.]*\./# meta-sysele-astrial-h15, tag ${LATEST_TAG}./" "$FILE"
           git diff -- "$FILE"
 
           git config user.name  "github-actions[bot]"

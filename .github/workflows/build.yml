@@ -29,7 +29,7 @@ on:
         type: string
         default: 'none'
       base_layer_ref:
-        description: "Override the pinned meta-sysele-astrial-h15 commit. Empty = BASE_LAYER_REF below."
+        description: "Override the pinned meta-sysele-astrial-h15 commit. Empty = the pin in .github/base-layer-ref.env."
         type: string
         required: false
         default: ''
@@ -40,9 +40,7 @@ on:
         default: ''
 
 env:
-  # meta-sysele-astrial-h15, tag v1.2.2.
   BASE_LAYER_REPO: System-Electronics/meta-sysele-astrial-h15
-  BASE_LAYER_REF: 6d15fef02e0e5547f48db8dd0b255d4b74238ba8
   HAILO_SOC_TAG: 1.12.0
   # sha256 of `openssl rsa -noout -modulus` of the customer key pair (modulus 9E71...).
   KEY_MODULUS_SHA256: baa96baf0ea08e7d31c3986972b9ea240132d265a882219ae5015b25f80f9155
@@ -128,6 +126,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: meta-sysele-qbastrial-h15
+
+      - name: Read the base layer pin
+        # Kept outside build.yml itself (not in this workflow's own env:)
+        # so the monthly bump can push its change: GITHUB_TOKEN can never
+        # push an edit to a workflow file, no matter which permissions are
+        # granted to it.
+        run: grep -v '^#' meta-sysele-qbastrial-h15/.github/base-layer-ref.env >> "$GITHUB_ENV"
 
       - name: Checkout the base layer
         uses: actions/checkout@v4
