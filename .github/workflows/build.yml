@@ -460,10 +460,10 @@ jobs:
           rm -rf tar-staging
           ls -lh "$NAME.tar.gz"
 
-      - name: Prepare individual SBOM and CVE assets for the release
-        # Same files as inside the tar.gz, published again on their own so
-        # anyone who only wants the SPDX or the CVE report does not have to
-        # download and extract the whole archive.
+      - name: Package the SBOM and CVE report for the release
+        # One tar for the four files, published alongside the image archive so
+        # anyone who only wants the SPDX/CVE data does not have to download
+        # and extract the whole image archive either.
         if: inputs.release != 'none' && env.SYSELE_SBOM != 'none'
         run: |
           set -euo pipefail
@@ -473,13 +473,25 @@ jobs:
             SUFFIX="continuous"
           fi
           echo "SBOM_PREFIX=qbastrial-h15-$SUFFIX" >> "$GITHUB_ENV"
+          mkdir sbom-staging
           cd release-files
-          cp -p core-image-hailo-dev-astrial-h15-build.spdx.json "../qbastrial-h15-$SUFFIX-build.spdx.json"
-          cp -p core-image-hailo-dev-astrial-h15-deployed.spdx.json "../qbastrial-h15-$SUFFIX-deployed.spdx.json"
-          cp -p cve-summary.json "../qbastrial-h15-$SUFFIX-cve-summary.json"
-          cp -p cve-summary "../qbastrial-h15-$SUFFIX-cve-summary.txt"
+          cp -p core-image-hailo-dev-astrial-h15-build.spdx.json ../sbom-staging/
+          cp -p core-image-hailo-dev-astrial-h15-deployed.spdx.json ../sbom-staging/
+          cp -p cve-summary.json ../sbom-staging/
+          cp -p cve-summary ../sbom-staging/cve-summary.txt
           cd ..
-          ls -lh "qbastrial-h15-$SUFFIX"-*.spdx.json "qbastrial-h15-$SUFFIX"-cve-summary.*
+          tar -czf "qbastrial-h15-$SUFFIX-sbom-cve.tar.gz" -C sbom-staging .
+          rm -rf sbom-staging
+          ls -lh "qbastrial-h15-$SUFFIX-sbom-cve.tar.gz"
+
+      - name: Checksum the release archives
+        if: inputs.release != 'none'
+        run: |
+          set -euo pipefail
+          md5sum "${{ env.ARCHIVE_NAME }}.tar.gz" > "${{ env.ARCHIVE_NAME }}.tar.gz.md5"
+          if [ -f "${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz" ]; then
+            md5sum "${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz" > "${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz.md5"
+          fi
 
       - name: Update the continuous prerelease
         if: inputs.release == 'continuous'
@@ -501,10 +513,9 @@ jobs:
             - Built: ${{ github.event.head_commit.timestamp }}
           files: |
             ${{ env.ARCHIVE_NAME }}.tar.gz
-            ${{ env.SBOM_PREFIX }}-build.spdx.json
-            ${{ env.SBOM_PREFIX }}-deployed.spdx.json
-            ${{ env.SBOM_PREFIX }}-cve-summary.json
-            ${{ env.SBOM_PREFIX }}-cve-summary.txt
+            ${{ env.ARCHIVE_NAME }}.tar.gz.md5
+            ${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz
+            ${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz.md5
           prerelease: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -540,10 +551,12 @@ jobs:
 
           Flashing requires Hailo's `hailo15_board_tools`, not included.
 
-          If the build produced an SBOM (`*-build.spdx.json`, `*-deployed.spdx.json`: software bill of materials,
-          SPDX 2.2) and a CVE report (`cve-summary.json`, `cve-summary`), they are also attached to this release
-          individually (`qbastrial-h15-${{ github.ref_name }}-*`), for anyone who only wants those and not the
-          whole archive.
+          If the build produced one, `${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz` holds the SBOM
+          (`*-build.spdx.json`, `*-deployed.spdx.json`: software bill of materials, SPDX 2.2) and the
+          CVE report (`cve-summary.json`, `cve-summary.txt`), for anyone who wants those and not the
+          whole image archive.
+
+          Verify either downloaded archive against its own `.md5` file: `md5sum -c <filename>.md5`.
           NOTES_EOF
 
       - name: Publish the release for the pushed tag
@@ -556,11 +569,10 @@ jobs:
           body_path: RELEASE_NOTES.txt
           files: |
             ${{ env.ARCHIVE_NAME }}.tar.gz
+            ${{ env.ARCHIVE_NAME }}.tar.gz.md5
             RELEASE_NOTES.txt
-            ${{ env.SBOM_PREFIX }}-build.spdx.json
-            ${{ env.SBOM_PREFIX }}-deployed.spdx.json
-            ${{ env.SBOM_PREFIX }}-cve-summary.json
-            ${{ env.SBOM_PREFIX }}-cve-summary.txt
+            ${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz
+            ${{ env.SBOM_PREFIX }}-sbom-cve.tar.gz.md5
           prerelease: ${{ contains(github.ref_name, '-rc') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
