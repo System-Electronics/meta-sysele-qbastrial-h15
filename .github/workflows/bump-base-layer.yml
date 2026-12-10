@@ -17,6 +17,9 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # BASE_LAYER_REF lives inside build.yml itself: pushing the bump commit
+      # edits a workflow file, which GITHUB_TOKEN refuses without this scope.
+      workflows: write
     outputs:
       bumped: ${{ steps.bump.outputs.bumped }}
       new_ref: ${{ steps.bump.outputs.new_ref }}
